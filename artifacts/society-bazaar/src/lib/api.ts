@@ -231,7 +231,12 @@ export const api = {
       request<FeedPost>("/feed", { method: "POST", body: JSON.stringify(data) }),
   },
   deals: {
-    list: () => request<DealRow[]>("/deals"),
+    list: (city?: string) => {
+      const qs = new URLSearchParams();
+      if (city) qs.set("city", city);
+      const queryStr = qs.toString() ? `?${qs.toString()}` : "";
+      return request<DealRow[]>(`/deals${queryStr}`);
+    },
     create: (data: { businessId: number; title: string; description: string; offerPrice?: string; startsAt: string; expiresAt: string }) =>
       request<DailyDeal>("/deals", { method: "POST", body: JSON.stringify(data) }),
     update: (id: number, data: { title: string; description: string; offerPrice?: string; startsAt: string; expiresAt: string }) =>

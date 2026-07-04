@@ -488,7 +488,10 @@ export default function Home() {
     }),
     enabled: !!city,
   });
-  const { data: deals } = useQuery({ queryKey: ["deals"], queryFn: () => api.deals.list() });
+  const { data: deals } = useQuery({
+    queryKey: ["deals", city],
+    queryFn: () => api.deals.list(city || undefined),
+  });
 
   useEffect(() => {
     if (deals && deals.length > 0) {

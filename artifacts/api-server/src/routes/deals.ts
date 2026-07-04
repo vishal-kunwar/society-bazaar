@@ -12,6 +12,7 @@ const router = Router();
 
 // Public: only return deals that are currently active (startsAt <= now < expiresAt)
 router.get("/deals", async (req: Request, res: Response) => {
+  const { city } = req.query;
   const now = new Date();
   const rows = await db
     .select({ deal: dailyDealsTable, business: businessesTable, society: societiesTable })
@@ -23,6 +24,7 @@ router.get("/deals", async (req: Request, res: Response) => {
         eq(businessesTable.status, "approved"),
         lte(dailyDealsTable.startsAt, now),   // deal has started
         gt(dailyDealsTable.expiresAt, now),   // deal has not expired
+        city ? sql`lower(${societiesTable.city}) = lower(${city as string})` : undefined,
       ),
     )
     .orderBy(desc(dailyDealsTable.createdAt))
