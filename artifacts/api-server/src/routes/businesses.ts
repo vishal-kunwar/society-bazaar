@@ -2,7 +2,11 @@ import { Router } from "express";
 import { db } from "@workspace/db";
 import { businessesTable, societiesTable, reviewsTable, leadsTable, dailyDealsTable } from "@workspace/db";
 import { eq, and, desc, sql, gt, lte } from "drizzle-orm";
-import { getSellerSubscriptionStatus, type SellerSubscriptionStatus } from "../lib/subscription";
+import {
+  applySubscriptionPlanToBusiness,
+  getSellerSubscriptionStatus,
+  type SellerSubscriptionStatus,
+} from "../lib/subscription";
 import { requireAuth } from "../middlewares/requireAuth";
 import type { AuthedRequest } from "../middlewares/requireAuth";
 import type { Request, Response } from "express";
@@ -51,18 +55,8 @@ router.get("/businesses", async (req: Request, res: Response) => {
 
   const enrichedRows = rows.map(row => {
     const status = statusMap.get(row.business.clerkUserId)!;
-    const isPro = status.isPro;
     const trialExpired = status.trialExpired;
-    
-    const b = { ...row.business };
-    if (isPro) {
-      b.subscriptionPlan = "pro";
-      b.proValidUntil = status.proValidUntil;
-    }
-    if (trialExpired) {
-      b.phone = "";
-      b.whatsapp = "";
-    }
+    const b = applySubscriptionPlanToBusiness(row.business, status, true);
     return { ...row, business: b, trialExpired };
   });
 
@@ -114,18 +108,8 @@ router.get("/businesses/:id", async (req: Request, res: Response) => {
 
   const row = rows[0];
   const status = await getSellerSubscriptionStatus(row.business.clerkUserId);
-  const isPro = status.isPro;
   const trialExpired = status.trialExpired;
-  
-  const b = { ...row.business };
-  if (isPro) {
-    b.subscriptionPlan = "pro";
-    b.proValidUntil = status.proValidUntil;
-  }
-  if (trialExpired) {
-    b.phone = "";
-    b.whatsapp = "";
-  }
+  const b = applySubscriptionPlanToBusiness(row.business, status, true);
 
   res.json({ ...row, business: b, trialExpired, reviews, activeDeal });
 });
@@ -286,11 +270,7 @@ router.get("/my-businesses", requireAuth, async (req: Request, res: Response) =>
       .limit(1);
     const activeDeal = activeDeals[0] || null;
 
-    const b = { ...row.business };
-    if (status.isPro) {
-      b.subscriptionPlan = "pro";
-      b.proValidUntil = status.proValidUntil;
-    }
+    const b = applySubscriptionPlanToBusiness(row.business, status);
 
     return { 
       ...row, 

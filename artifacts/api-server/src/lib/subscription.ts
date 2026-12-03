@@ -1,6 +1,11 @@
 import { db } from "@workspace/db";
-import { businessesTable, leadsTable } from "@workspace/db";
-import { eq, sql, inArray, and } from "drizzle-orm";
+import { businessesTable, leadsTable, type Business } from "@workspace/db";
+import { eq, sql, inArray, and, gte } from "drizzle-orm";
+
+// Renews every existing seller's 90-day (3-month) free trial starting from this timestamp.
+const TRIAL_RENEWED_AT = new Date("2026-12-03T14:07:00.000Z");
+const TRIAL_DURATION_DAYS = 90;
+const TRIAL_LEAD_LIMIT = 25;
 
 export interface SellerSubscriptionStatus {
   isPro: boolean;
@@ -10,6 +15,29 @@ export interface SellerSubscriptionStatus {
   daysRemaining: number;
   totalLeads: number;
   trialExpired: boolean;
+}
+
+/** Normalize a business record's plan fields and optionally redact contact info when the trial has expired. */
+export function applySubscriptionPlanToBusiness(
+  business: Business,
+  status: SellerSubscriptionStatus,
+  redactExpiredContacts = false,
+): Business {
+  const normalized: Business = { ...business };
+  if (status.isPro) {
+    normalized.subscriptionPlan = "pro";
+    normalized.proValidUntil = status.proValidUntil;
+  } else if (normalized.subscriptionPlan === "pro") {
+    // Expired Pro falls back to the seller's current free-trial state.
+    normalized.subscriptionPlan = "free_trial";
+    normalized.proValidUntil = null;
+  }
+
+  if (redactExpiredContacts && status.trialExpired) {
+    normalized.phone = "";
+    normalized.whatsapp = "";
+  }
+  return normalized;
 }
 
 export async function getSellerSubscriptionStatus(clerkUserId: string): Promise<SellerSubscriptionStatus> {
@@ -25,7 +53,7 @@ export async function getSellerSubscriptionStatus(clerkUserId: string): Promise<
       proValidUntil: null,
       daysSinceCreated: 0,
       daysUsed: 0,
-      daysRemaining: 90,
+      daysRemaining: TRIAL_DURATION_DAYS,
       totalLeads: 0,
       trialExpired: false,
     };
@@ -48,7 +76,7 @@ export async function getSellerSubscriptionStatus(clerkUserId: string): Promise<
     }
   }
 
-  // 3. Find the earliest business creation date as trial start
+  // 3. Find the earliest business creation date as trial start, floored at TRIAL_RENEWED_AT
   let earliestCreatedAt = new Date();
   for (const biz of businesses) {
     const created = new Date(biz.createdAt);
@@ -57,11 +85,12 @@ export async function getSellerSubscriptionStatus(clerkUserId: string): Promise<
     }
   }
 
-  const daysSinceCreated = (now.getTime() - earliestCreatedAt.getTime()) / (1000 * 60 * 60 * 24);
-  const daysUsed = Math.min(90, Math.floor(daysSinceCreated) + 1);
-  const daysRemaining = Math.max(0, 90 - daysUsed);
+  const effectiveTrialStart = earliestCreatedAt < TRIAL_RENEWED_AT ? TRIAL_RENEWED_AT : earliestCreatedAt;
+  const daysSinceCreated = Math.max(0, (now.getTime() - effectiveTrialStart.getTime()) / (1000 * 60 * 60 * 24));
+  const daysUsed = Math.min(TRIAL_DURATION_DAYS, Math.floor(daysSinceCreated) + 1);
+  const daysRemaining = Math.max(0, TRIAL_DURATION_DAYS - daysUsed);
 
-  // 4. Fetch total leads across all businesses of this seller
+  // 4. Fetch total leads across all businesses of this seller since the active trial start
   const businessIds = businesses.map(b => b.id);
   let totalLeads = 0;
   if (businessIds.length > 0) {
@@ -71,13 +100,14 @@ export async function getSellerSubscriptionStatus(clerkUserId: string): Promise<
       .where(
         and(
           inArray(leadsTable.businessId, businessIds),
-          sql`${leadsTable.source} != 'repeat'`
+          sql`${leadsTable.source} != 'repeat'`,
+          gte(leadsTable.createdAt, effectiveTrialStart)
         )
       );
     totalLeads = Number(leads[0]?.count || 0);
   }
 
-  const trialExpired = !isPro && (totalLeads >= 25 || daysSinceCreated >= 90);
+  const trialExpired = !isPro && (totalLeads >= TRIAL_LEAD_LIMIT || daysSinceCreated >= TRIAL_DURATION_DAYS);
 
   return {
     isPro,
